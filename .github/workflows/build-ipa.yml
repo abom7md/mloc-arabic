@@ -1,0 +1,84 @@
+name: Build MLoc Arabic unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack Arabic source
+        run: |
+          set -e
+          unzip -q mloc-arabic-source.zip
+          test -d RoamControl.xcodeproj
+
+      - name: Select latest Xcode
+        run: |
+          set -e
+          XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -list -project RoamControl.xcodeproj
+
+      - name: Build Go WLOC MITM static library
+        run: |
+          set -e
+          go version
+          cd WLocMitmGo
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC=$(xcrun --sdk iphoneos -f clang)
+          GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC="$CC" \
+            CGO_CFLAGS="-arch arm64 -miphoneos-version-min=15.0 -isysroot $SDK" \
+            CGO_LDFLAGS="-arch arm64 -miphoneos-version-min=15.0 -isysroot $SDK" \
+            go build -trimpath -ldflags="-s -w" -buildmode=c-archive \
+            -o ../WLocMitm/libwloc_mitm.a .
+          test -s ../WLocMitm/libwloc_mitm.a
+
+      - name: Build unsigned Release archive
+        run: |
+          set -e
+          xcodebuild clean archive \
+            -project RoamControl.xcodeproj \
+            -scheme RoamControl \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/MLoc.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            ROAMCONTROL_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          APP_PATH="$PWD/build/MLoc.xcarchive/Products/Applications/RoamControl.app"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/WlocTunnel.appex"
+          test -d "$APP_PATH/PlugIns/WlocLiveActivity.appex"
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -qry MLoc-Arabic-unsigned.ipa Payload)
+          ls -lh build/MLoc-Arabic-unsigned.ipa
+          unzip -l build/MLoc-Arabic-unsigned.ipa | grep -E 'RoamControl.app/(RoamControl|PlugIns)' | head -20
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MLoc-Arabic-unsigned
+          path: build/MLoc-Arabic-unsigned.ipa
+          if-no-files-found: error
