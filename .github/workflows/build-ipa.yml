@@ -19,7 +19,7 @@ jobs:
       - name: Unpack Arabic source
         run: |
           set -e
-          unzip -q mloc-arabic-source.zip
+          unzip -qo mloc-arabic-source.zip
           test -d RoamControl.xcodeproj
 
       - name: Select latest Xcode
